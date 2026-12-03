@@ -34,6 +34,7 @@ struct Command {
   uint16_t attempt = 0;
   uint8_t slot = 0;
   bool practice = false;
+  bool restartLevel = false;
   uint32_t receivedAt = 0;
 };
 
@@ -102,6 +103,7 @@ struct Snapshot {
   uint8_t quickPulses[3] = {};
   bool dropped = false;
   bool previewing = false;
+  uint8_t memoryLives = 3;
 };
 
 static Round current;
@@ -186,6 +188,7 @@ static void publish(const GameState &game, bool immediate = false) {
   snapshot.count = game.throwsUsed;
   snapshot.target = game.mode == COLOR_MEMORY || game.activeZone < 0 ? 0 : (game.activeZone + 1) * 10;
   snapshot.previewing = game.previewing;
+  snapshot.memoryLives = game.memoryLives;
   snapshot.duration = game.mode == TARGET_CHASE ? game.roundDuration : 0;
   snapshot.elapsed = game.running ? now - game.startedAt : 0;
   snapshot.dropped = droppedRound;
@@ -229,11 +232,12 @@ static String encode(const Snapshot &data, const Round *previous) {
   char text[660];
   snprintf(text, sizeof(text),
     "{\"board\":{\"version\":4,\"state\":{\"phase\":\"%s\",\"game\":\"%s\",\"type\":\"%s\",\"player\":\"%s\","
-    "\"roundId\":\"%s\",\"startId\":\"%s\",\"level\":%u,\"score\":%u,\"count\":%u,\"elapsedMs\":%lu,\"durationMs\":%lu,\"target\":%u,\"previewing\":%s},"
+    "\"roundId\":\"%s\",\"startId\":\"%s\",\"level\":%u,\"score\":%u,\"count\":%u,\"elapsedMs\":%lu,\"durationMs\":%lu,\"target\":%u,\"previewing\":%s,\"memoryLives\":%u},"
     "\"sensors\":{\"blockedMs\":[%lu,%lu,%lu],\"quickPulses\":[%u,%u,%u]},\"dropped\":%s},\"rounds\":[",
     data.phase, gameName(data.mode), typeName(round.practice), round.player, round.id, round.startId, round.level,
     static_cast<unsigned>(data.score), data.count,
     static_cast<unsigned long>(data.elapsed), static_cast<unsigned long>(data.duration), data.target, data.previewing ? "true" : "false",
+    data.memoryLives,
     static_cast<unsigned long>(data.blockedMs[0]), static_cast<unsigned long>(data.blockedMs[1]),
     static_cast<unsigned long>(data.blockedMs[2]), data.quickPulses[0], data.quickPulses[1], data.quickPulses[2],
     data.dropped ? "true" : "false");
@@ -294,12 +298,14 @@ static bool acceptCommand(const String &body) {
       const int level = integerField(message, "level");
       const auto *slot = cJSON_GetObjectItemCaseSensitive(message, "slot");
       const bool memory = strcmp(mode, "memory") == 0;
+      const bool restartLevel = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(message, "restartLevel"));
       const bool chase = strcmp(mode, "chase") == 0;
       if (safePlayer(player) && (memory ? level >= 1 && level <= MEMORY_MAX_LEVEL : level >= 0 && level <= 3)
-          && (!roundId[0] || (memory && strlen(roundId) == 16))
+          && (!roundId[0] || (memory && strlen(roundId) == 16)) && (!restartLevel || (memory && roundId[0]))
           && (memory || chase || strcmp(mode, "precision") == 0)) {
         valid = true;
         request.level = level;
+        request.restartLevel = restartLevel;
         if (cJSON_IsNumber(slot) && (slot->valueint == 1 || slot->valueint == 2)) request.slot = slot->valueint;
         request.mode = memory ? COLOR_MEMORY : chase ? TARGET_CHASE : PRECISION;
         request.practice = strcmp(stringField(message, "type"), "practice") == 0;

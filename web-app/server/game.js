@@ -2,7 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { boardHealth, playerInsights, targets } from './intelligence.js'
 import { hashPassword, identityService, validCredentials, verifyPassword } from './identity.js'
 import { supabaseStore } from './store.js'
-import { memoryMaxLevel, memoryResult } from './memory.js'
+import { memoryMaxLevel, memoryMaxLives, memoryResult } from './memory.js'
 
 const games = ['precision', 'chase', 'memory']
 const types = ['practice', 'competition']
@@ -84,6 +84,7 @@ function validatedReport(report) {
       || !oneOf([0, ...targets], state.target)
       || (state.startId && !commandId(state.startId))
       || (state.previewing !== undefined && typeof state.previewing !== 'boolean')
+      || (state.memoryLives !== undefined && !bounded(state.memoryLives, memoryMaxLives))
       || (board.version !== undefined && !oneOf([1, 2, 3, 4], board.version))
       || (state.phase === 'ready' ? state.roundId !== '' : !boardRoundId(state.roundId))
       || !validCounts(sensors?.blockedMs) || !validCounts(sensors?.quickPulses)
@@ -109,7 +110,7 @@ function validatedReport(report) {
   return {
     board: { version: board.version, sensors, dropped: board.dropped,
       state: { ...state, target: state.game === 'memory' ? 0 : state.target, ...shotDetails(current),
-        ...memoryResult(current) } },
+        ...memoryResult(current, state.memoryLives) } },
     rounds, ack
   }
 }
@@ -266,17 +267,19 @@ export function createGateway({ store, accessCode, deviceToken, sessionKey, demo
           let level = 0
           if (body.game === 'memory') {
             level = 1
-            if (body.continueRoundId !== undefined) {
+            const restartLevel = body.restartLevel === true
+            if (restartLevel || body.continueRoundId !== undefined) {
               const view = await store.view(null)
               const state = view.state
+              level = restartLevel ? state?.level : state?.nextMemoryLevel
               if (!boardRoundId(body.continueRoundId) || state?.roundId !== body.continueRoundId
-                  || state.phase !== 'results' || state.game !== 'memory' || state.type !== type
-                  || !bounded(state.nextMemoryLevel, memoryMaxLevel) || !state.nextMemoryLevel
+                  || state.phase !== (restartLevel ? 'playing' : 'results') || state.game !== 'memory' || state.type !== type
+                  || !bounded(level, memoryMaxLevel) || !level || (restartLevel && !state.memoryLives)
                   || (view.memoryOwner && view.memoryOwner !== player.id)) {
-                throw new RequestError(409, 'This Memory round has changed. Start again at Level 1.')
+                throw new RequestError(409, 'This Memory round has changed. Check the current level.')
               }
-              level = state.nextMemoryLevel
               command.roundId = state.roundId
+              if (restartLevel) command.restartLevel = true
             }
           } else if (type === 'practice') {
             level = playerInsights((await store.view(player.id)).rounds).level

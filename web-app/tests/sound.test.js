@@ -8,7 +8,8 @@ function setupAudio(t) {
   const gains = []
   const files = {
     '/sounds/hit-1.mp3?v=2': 1, '/sounds/hit-2.mp3?v=2': 2, '/sounds/hit-3.mp3?v=2': 3,
-    '/sounds/miss.mp3?v=2': 4, '/sounds/miss-2.mp3?v=2': 5, '/sounds/miss-3.mp3?v=2': 6, '/sounds/miss-4.mp3?v=2': 7
+    '/sounds/miss.mp3?v=2': 4, '/sounds/miss-2.mp3?v=2': 5, '/sounds/miss-3.mp3?v=2': 6, '/sounds/miss-4.mp3?v=2': 7,
+    '/sounds/wrong-hole.mp3?v=2': 8
   }
   t.mock.method(globalThis, 'fetch', async path => files[path] ? new Response(Uint8Array.of(files[path])) : new Response(null, { status: 404 }))
   let sample = 0
@@ -69,51 +70,52 @@ function reportedRound(game, roundId, outcomes = []) {
     lastThrow: outcomes.length ? { number: outcomes.length, outcome: outcomes.at(-1) } : null }
 }
 
-test('regular shots select from the new hit and miss pools, and the speaker control mutes them', async t => {
+test('wrong holes use their own clip, misses keep their sound pool, and the speaker control mutes them', async t => {
   const { audio, played, stopped, music, toggle, choose } = setupAudio(t)
   await audio.updateRound(null)
 
   audio.start()
-  const outcomes = ['hit', 'hit', 'hit', 'miss', 'wrong', 'miss', 'wrong']
-  const samples = [0, 0.4, 0.99, 0, 0.26, 0.55, 0.99]
+  const outcomes = ['hit', 'hit', 'hit', 'miss', 'miss', 'miss', 'miss', 'wrong']
+  const samples = [0, 0.4, 0.99, 0, 0.26, 0.55, 0.99, 0]
   for (const [index, sample] of samples.entries()) {
     choose(sample)
     await audio.updateRound(reportedRound('chase', 'round-1', outcomes.slice(0, index + 1)))
   }
-  assert.deepEqual(played, [1, 2, 3, 4, 5, 6, 7])
+  assert.deepEqual(played, [1, 2, 3, 4, 5, 6, 7, 8])
   assert.equal(music.paused, false)
 
   toggle.dispatchEvent(new Event('click'))
   audio.start()
   await audio.updateRound(reportedRound('chase', 'round-1', [...outcomes, 'hit']))
   assert.deepEqual(stopped, played)
-  assert.equal(played.length, 7)
+  assert.equal(played.length, 8)
   assert.equal(music.paused, true)
 
   toggle.dispatchEvent(new Event('click'))
   await audio.updateRound(reportedRound('chase', 'round-1', [...outcomes, 'hit', 'hit']))
-  assert.deepEqual(played, [1, 2, 3, 4, 5, 6, 7, 3])
+  assert.deepEqual(played, [1, 2, 3, 4, 5, 6, 7, 8, 1])
   assert.equal(music.paused, false)
 })
 
-test('Memory plays misses as they happen and one success sound per cleared level', async t => {
+test('Memory plays the matching mistake sound and one success sound per cleared level', async t => {
   const { audio, played } = setupAudio(t)
   await audio.updateRound(null)
   audio.start()
 
-  await audio.updateRound(reportedRound('memory', 'failed', ['hit', 'miss', 'wrong']))
-  assert.deepEqual(played, [4, 4])
+  await audio.updateRound(reportedRound('memory', 'missed', ['hit', 'miss']))
+  await audio.updateRound(reportedRound('memory', 'wrong', ['hit', 'wrong']))
+  assert.deepEqual(played, [4, 8])
 
   await audio.updateRound(reportedRound('memory', 'level-1', ['hit', 'hit', 'hit']))
-  assert.deepEqual(played, [4, 4])
+  assert.deepEqual(played, [4, 8])
   await audio.updateRound(reportedRound('memory', 'level-1', ['hit', 'hit', 'hit']), true)
   await audio.updateRound(reportedRound('memory', 'level-1', ['hit', 'hit', 'hit']), true)
-  assert.deepEqual(played, [4, 4, 1])
+  assert.deepEqual(played, [4, 8, 1])
 
   await audio.updateRound(reportedRound('memory', 'level-2', ['hit', 'hit']))
-  assert.deepEqual(played, [4, 4, 1])
+  assert.deepEqual(played, [4, 8, 1])
   await audio.updateRound(reportedRound('memory', 'level-2', ['hit', 'hit', 'hit', 'hit']), true)
-  assert.deepEqual(played, [4, 4, 1, 1])
+  assert.deepEqual(played, [4, 8, 1, 1])
 })
 
 test('music and sound effects have independent volume levels that persist across page loads', t => {

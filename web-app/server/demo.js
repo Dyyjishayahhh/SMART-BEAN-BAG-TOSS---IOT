@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { shotDetails } from './game.js'
-import { memoryFlashMs, memoryLeadMs, memoryResult, memoryStepMs } from './memory.js'
+import { memoryFlashMs, memoryLeadMs, memoryMaxLives, memoryResult, memoryStepMs } from './memory.js'
 
 function targetList(game, level, previous) {
   if (game === 'memory') {
@@ -29,11 +29,12 @@ function targetList(game, level, previous) {
 }
 
 const ready = () => ({ phase: 'ready', game: 'precision', type: 'competition', player: 'Guest',
-  roundId: '', level: 0, target: 0, score: 0, count: 0, elapsedMs: 0, durationMs: 0 })
+  roundId: '', level: 0, target: 0, score: 0, count: 0, elapsedMs: 0, durationMs: 0, memoryLives: memoryMaxLives })
 
 export function createDemoBoard(store) {
   let state = ready()
   let round
+  let canceledRound
   let order = []
   let receipt = null
   let started = 0
@@ -41,26 +42,35 @@ export function createDemoBoard(store) {
   let reporting = false
 
   function apply(command) {
-    if (command.kind === 'start' && state.phase !== 'playing'
-        && (!command.roundId || (state.phase === 'results' && state.roundId === command.roundId))) {
+    if (command.kind === 'start') {
       const { game, type, player, level } = command
-      order = targetList(game, level, 0)
+      const continuing = Boolean(command.roundId)
+      if (continuing && (command.roundId !== state.roundId || !state.memoryLives || state.game !== 'memory'
+          || (command.restartLevel ? state.phase !== 'playing' || level !== state.level
+                                   : state.phase !== 'results' || level !== state.nextMemoryLevel))) return 'stale'
+      if (!continuing && state.phase === 'playing') return 'stale'
+      const retry = continuing && (command.restartLevel || !state.memoryCleared)
+      const memoryLives = continuing && (retry || level !== 1) ? state.memoryLives : memoryMaxLives
+      if (command.restartLevel) canceledRound = { ...round, status: 'canceled' }
+      order = retry ? [...preview] : targetList(game, level, 0)
       preview = game === 'memory' ? [...order] : []
       const roundId = randomBytes(8).toString('hex')
       started = Date.now()
       round = { id: roundId, startId: command.id, game, type, player, level, status: 'active', attempts: [] }
       state = { ...ready(), phase: 'playing', roundId, game, type, player, level, target: order.shift(),
-        previewing: preview.length > 0, startId: command.id,
+        previewing: preview.length > 0, startId: command.id, memoryLives,
         durationMs: game === 'chase' ? [60000, 75000, 60000, 45000][level] : 0 }
       return 'applied'
     }
     if (command.kind === 'correct' && command.roundId === state.roundId && state.count === command.count) {
       const attempt = round.attempts[command.attempt - 1]
-      if (state.previewing || !attempt || attempt[1] !== attempt[0]) return 'stale'
+      if (state.previewing || !attempt || attempt[1] !== attempt[0]
+          || (state.game === 'memory' && state.phase === 'results' && !state.memoryCleared)) return 'stale'
       state.score -= attempt[1]
       attempt[1] = 0
       round.corrections = (round.corrections ?? 0) + 1
-      if (state.phase === 'results') finish()
+      if (state.game === 'memory') failMemoryAttempt()
+      else if (state.phase === 'results') finish()
       return 'applied'
     }
     if (command.roundId !== state.roundId) return 'stale'
@@ -75,7 +85,12 @@ export function createDemoBoard(store) {
 
   function finish() {
     round.status = 'complete'
-    state = { ...state, phase: 'results', target: 0, ...memoryResult(round) }
+    state = { ...state, phase: 'results', target: 0, ...memoryResult(round, state.memoryLives) }
+  }
+
+  function failMemoryAttempt() {
+    state.memoryLives--
+    finish()
   }
 
   function record(landed) {
@@ -89,7 +104,8 @@ export function createDemoBoard(store) {
     round.attempts.push([aim, landed, now - started])
     state.count++
     if (aim === landed) state.score += aim
-    if (state.game !== 'chase' || aim === landed) advance()
+    if (state.game === 'memory' && aim !== landed) failMemoryAttempt()
+    else if (state.game !== 'chase' || aim === landed) advance()
     return 'applied'
   }
 
@@ -124,9 +140,10 @@ export function createDemoBoard(store) {
         board: { version: 4, state: state.game === 'memory'
           ? { ...boardState, target: 0, previewTarget: lit ? preview[Math.floor(previewMs / previewStep)] : 0 }
           : boardState, sensors: { blockedMs: [0, 0, 0], quickPulses: [0, 0, 0] }, dropped: false },
-        rounds: round ? [structuredClone(round)] : [],
+        rounds: [canceledRound, round].filter(Boolean).map(item => structuredClone(item)),
         ack: receipt
       })
+      canceledRound = undefined
       if (command && command.id !== receipt?.id) {
         receipt = { id: command.id, result: apply(command) }
       }

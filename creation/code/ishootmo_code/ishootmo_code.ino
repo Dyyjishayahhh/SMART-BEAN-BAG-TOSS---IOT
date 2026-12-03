@@ -115,6 +115,8 @@ struct GameState {
 
   uint8_t practiceLevel = 0;
   uint8_t memoryLevel = 1;
+  uint8_t memoryLives = 3;
+  uint32_t memorySeed = 1;
   bool previewing = false;
   uint32_t roundDuration = TIMED_ROUND_MS;
   uint32_t startedAt = 0;
@@ -135,6 +137,8 @@ struct GameState {
     nextIndex = 0;
     practiceLevel = 0;
     memoryLevel = 1;
+    memoryLives = 3;
+    memorySeed = 1;
     previewing = false;
     roundDuration = TIMED_ROUND_MS;
     startedAt = 0;
@@ -194,7 +198,8 @@ struct GameState {
     GameMode selected,
     uint32_t now,
     uint32_t seed,
-    uint8_t level = 0
+    uint8_t level = 0,
+    uint8_t lives = 3
   ) {
     clear();
 
@@ -206,6 +211,8 @@ struct GameState {
     randomState = seed ? seed : 1;
 
     if (mode == COLOR_MEMORY) {
+      memoryLives = lives;
+      memorySeed = randomState;
       memoryLevel = level >= 1 && level <= MEMORY_MAX_LEVEL ? level : 1;
       orderLength = memoryLevel + 2;
       const int first = randomBelow(3);
@@ -245,6 +252,7 @@ struct GameState {
   constexpr bool memoryCleared() const { return finished && mode == COLOR_MEMORY && hits == orderLength; }
 
   constexpr uint8_t nextMemoryLevel() const {
+    if (!memoryLives) return 1;
     if (!memoryCleared()) return memoryLevel;
     return memoryLevel == MEMORY_MAX_LEVEL ? 1 : memoryLevel + 1;
   }
@@ -268,11 +276,18 @@ struct GameState {
 
   constexpr bool markHitAsMiss(int zone) {
     if ((!running && !finished) || previewing || zone < 0 || zone > 2 || zoneHits[zone] == 0) return false;
+    if (mode == COLOR_MEMORY && !running && !memoryCleared()) return false;
     score -= (zone + 1) * 10;
     --hits;
     --zoneHits[zone];
     ++misses;
+    if (mode == COLOR_MEMORY) failMemoryAttempt();
     return true;
+  }
+
+  constexpr void failMemoryAttempt() {
+    if (memoryLives) --memoryLives;
+    finish();
   }
 
   // -1 = manual MISS
@@ -302,7 +317,9 @@ struct GameState {
       ++misses;
     }
 
-    if (mode != TARGET_CHASE && throwsUsed >= orderLength) {
+    if (mode == COLOR_MEMORY && result != CORRECT_HIT) {
+      failMemoryAttempt();
+    } else if (mode != TARGET_CHASE && throwsUsed >= orderLength) {
       finish();
     } else if (mode != TARGET_CHASE || result == CORRECT_HIT) {
       // Precision advances after every recorded attempt.
@@ -542,12 +559,17 @@ void resetSession() {
   Serial.println("RESET");
 }
 
-void beginGame(const char *player, uint8_t level, const char *startId, bool memoryPractice, uint8_t slot = 0) {
+void beginGame(const char *player, uint8_t level, const char *startId, bool memoryPractice,
+               uint8_t slot = 0, uint8_t lives = 3, uint32_t retrySeed = 0) {
   uint32_t seed = game.mode != TARGET_CHASE || level
                     ? esp_random()
                     : CHASE_SEQUENCE_SEED;
 
-  game.start(game.mode, millis(), seed, level);
+  #ifdef ISHOOT_ONLINE
+  online::closeRound(online::Status::Canceled);
+  #endif
+  game.start(game.mode, millis(), retrySeed ? retrySeed : seed, level, lives);
+  xQueueReset(sensorQueue);
   versusSlot = slot;
   memoryStartedOnWeb = game.mode == COLOR_MEMORY && startId[0] != '\0';
   #ifdef ISHOOT_ONLINE
@@ -567,6 +589,13 @@ void beginGame(const char *player, uint8_t level, const char *startId, bool memo
   );
 
   printTarget();
+}
+
+void continueMemory(const char *player, const char *startId, bool practice, bool restartLevel) {
+  const bool retry = restartLevel || (game.memoryLives && !game.memoryCleared());
+  const uint8_t level = restartLevel ? game.memoryLevel : game.nextMemoryLevel();
+  const uint8_t lives = game.memoryLives && (level != 1 || retry) ? game.memoryLives : 3;
+  beginGame(player, level, startId, practice, 0, lives, retry ? game.memorySeed : 0);
 }
 
 void announceFinish() {
@@ -660,9 +689,13 @@ void processWebCommand() {
   const char *result = "stale";
   if (millis() - command.receivedAt > 3000) {
     result = "expired";
-  } else if (command.kind == online::Kind::Start && !game.running
-             && (!command.roundId[0] || (game.finished && game.mode == COLOR_MEMORY
-                 && online::matches(command) && command.level == game.nextMemoryLevel()))) {
+  } else if (command.kind == online::Kind::Start && command.mode == COLOR_MEMORY && command.roundId[0]
+             && game.mode == COLOR_MEMORY && game.memoryLives && online::matches(command)
+             && (command.restartLevel ? game.running && command.level == game.memoryLevel
+                                      : game.finished && command.level == game.nextMemoryLevel())) {
+    continueMemory(command.player, command.id, command.practice, command.restartLevel);
+    result = "applied";
+  } else if (command.kind == online::Kind::Start && !game.running && !command.roundId[0]) {
     game.mode = command.mode;
     beginGame(command.player, command.level, command.id, command.practice, command.slot);
     result = "applied";
@@ -672,9 +705,11 @@ void processWebCommand() {
     beep(BUTTON_BEEP_MS);
     result = "applied";
   } else if (command.kind == online::Kind::Correct && online::matches(command) && game.throwsUsed == command.count) {
+    const bool wasRunning = game.running;
     if (online::correct(game, command)) {
       Serial.printf("CORRECTED,score=%d,throws=%d\n", game.score, game.throwsUsed);
-      displayDirty = true;
+      if (wasRunning && game.finished) announceFinish();
+      else displayDirty = true;
       result = "applied";
     }
   } else if (command.kind == online::Kind::Miss && game.running && !game.previewing
@@ -897,7 +932,7 @@ void drawScreen() {
     }
   } else {
     if (game.mode == COLOR_MEMORY) {
-      display.println(game.memoryCleared() ? "LEVEL CLEARED" : "TRY THIS LEVEL AGAIN");
+      display.println(!game.memoryLives ? "GAME OVER" : game.memoryCleared() ? "LEVEL CLEARED" : "TRY THIS LEVEL AGAIN");
     } else {
       display.println(game.mode == TARGET_CHASE ? "TIME UP - 0s" : "FINAL RESULT");
     }
@@ -1006,7 +1041,11 @@ void loop() {
     // RESET cancels the round and clears queued sounds.
     startButton.holdHandled = true;
 
-    resetSession();
+    if (game.running && game.mode == COLOR_MEMORY && !memoryStartedOnWeb) {
+      continueMemory("Guest", "", false, true);
+    } else {
+      resetSession();
+    }
     beep(BUTTON_BEEP_MS);
   } else {
     // Short beep for each debounced button press.
@@ -1020,7 +1059,7 @@ void loop() {
 
     if (!game.running) {
       if (game.finished && game.mode == COLOR_MEMORY && !memoryStartedOnWeb) {
-        if (startEvent == 3) beginGame("Guest", game.nextMemoryLevel(), "", false);
+        if (startEvent == 3) continueMemory("Guest", "", false, false);
         else if (startEvent == 2 && !startButton.holdHandled) resetSession();
       } else if (game.finished && startEvent == 1) {
         // Return from the result screen to the menu.

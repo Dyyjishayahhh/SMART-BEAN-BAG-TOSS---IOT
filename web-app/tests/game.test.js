@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { createGateway } from '../server/game.js'
 import { createMemoryStore } from '../server/store.js'
 import { boardHealth, playerInsights } from '../server/intelligence.js'
+import { createDemoBoard } from '../server/demo.js'
 
 const origin = 'https://game.example'
 const id = '0123456789abcdef'
@@ -14,6 +15,70 @@ const makeReport = (state, rounds = [], ack = null, blockedMs = [0, 0, 0]) => ({
 })
 const makeRound = (attempts, status = 'complete') => ({
   id, player: 'Guest', status, game: 'precision', type: 'practice', level: 2, attempts
+})
+
+test('Memory can reset the same pattern and loses one heart per failed attempt', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: new Date('2026-01-01T00:00:00Z') })
+  const store = createMemoryStore()
+  const board = createDemoBoard(store)
+  t.after(() => board.stop())
+  const gateway = createGateway({ store, ...settings, demoToss: board.toss })
+  let cookie = ''
+  async function call(action, body, expected = 200) {
+    const response = await gateway(new Request(`${origin}/api/game?action=${action}`, {
+      method: body ? 'POST' : 'GET', headers: { origin, cookie, 'content-type': 'application/json' },
+      body: body && JSON.stringify(body)
+    }))
+    cookie = response.headers.getSetCookie()[0]?.split(';')[0] ?? cookie
+    assert.equal(response.status, expected)
+    return response.json()
+  }
+
+  const getState = async () => (await call('state')).state
+  async function start(options = {}) {
+    await call('control', { kind: 'start', game: 'memory', type: 'competition', ...options }, 202)
+    for (let tick = 0; tick < 2; tick++) {
+      t.mock.timers.tick(100)
+      await getState()
+    }
+    const state = await getState()
+    assert.equal(state.phase, 'playing')
+    assert.equal(state.previewing, true)
+    return state
+  }
+  async function beginThrowing() {
+    t.mock.timers.tick(600)
+    const firstColor = (await getState()).previewTarget
+    assert.ok([10, 20, 30].includes(firstColor))
+    t.mock.timers.tick(5000)
+    assert.equal((await getState()).previewing, false)
+    return firstColor
+  }
+
+  const first = await start()
+  assert.equal(first.memoryLives, 3)
+  const color = await beginThrowing()
+  const reset = await start({ continueRoundId: first.roundId, restartLevel: true })
+  assert.notEqual(reset.roundId, first.roundId)
+  assert.equal(reset.memoryLives, 3)
+  assert.equal(await beginThrowing(), color)
+  for (let lives = 2; lives >= 0; lives--) {
+    await board.toss(color === 10 ? 20 : 10)
+    const failed = await getState()
+    assert.equal(failed.phase, 'results')
+    assert.equal(failed.count, 1)
+    assert.equal(failed.memoryLives, lives)
+    assert.equal(failed.nextMemoryLevel, lives ? 1 : 0)
+    assert.equal(failed.lastThrow.outcome, 'wrong')
+    await board.toss(color)
+    assert.equal((await getState()).memoryLives, lives)
+    if (lives) {
+      const retry = await start({ continueRoundId: failed.roundId })
+      assert.equal(retry.memoryLives, lives)
+      assert.equal(await beginThrowing(), color)
+    }
+  }
+  assert.equal((await start()).memoryLives, 3)
 })
 
 test('browser authentication, board authentication and request origin', async () => {

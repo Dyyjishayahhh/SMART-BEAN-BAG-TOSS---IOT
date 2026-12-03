@@ -248,6 +248,9 @@ function render() {
   const memoryResult = soloResults && round.game === 'memory'
   const memoryContinuation = memoryResult && view.memoryCanContinue && round.nextMemoryLevel
   const memoryCleared = memoryContinuation && round.memoryCleared
+  const memoryGameOver = memoryResult && round.memoryLives === 0
+  const memoryPlaying = playing && round.game === 'memory'
+  const canResetLevel = memoryPlaying && view.memoryCanContinue && round.memoryLives > 0
   const inRound = versusRound || playing || soloResults
   const previewing = playing && Boolean(round.previewing)
   const memory = selected('game') === 'memory'
@@ -262,6 +265,7 @@ function render() {
     setText('correction-message', '')
   }
   correction.hidden = joining || !view?.correctionReady || phase === 'ready' || Boolean(round?.previewing)
+    || (round?.game === 'memory' && phase === 'results' && !round.memoryCleared)
   $('correct').disabled = !canControl || !lastHit
   setText('correct', lastHit ? `Mark ${lastHit.points}-point hit as miss` : 'Mark last hit as miss')
   $('join').hidden = !joining
@@ -286,12 +290,13 @@ function render() {
   $('memory-settings').hidden = !memory
   setText('memory-help', view?.online && !view.memoryReady
     ? 'Upload the updated board firmware to unlock Color Memory.'
-    : 'Watch the lights, then throw in the same order. Clear the pattern to move on to longer sequences with faster flashes.')
+    : 'Watch the lights, then throw in the same order. A miss or wrong hole costs a heart. Clear the pattern to advance.')
   const names = versus ? versusNames() : []
   const missingNames = versus && names.some(name => !name)
   $('start').disabled = !startable || missingNames || (memory && !view?.memoryReady) || (versus && !view?.versusReady)
-  $('reset').disabled = !canControl
+  $('reset').disabled = !canControl || (memoryPlaying && round.memoryLives !== undefined && !canResetLevel)
   $('reset').hidden = !playing
+  setText('reset', memoryPlaying && round.memoryLives !== undefined ? 'Reset Level' : 'Reset')
   $('miss').disabled = !canControl || previewing
   $('miss').hidden = !playing || previewing
   $('replay').hidden = !soloResults && !(versusRound && !playing)
@@ -300,6 +305,17 @@ function render() {
   setText('change-game', versusRound ? 'Back to dashboard' : 'Change game')
   $('demo-controls').hidden = !view?.demo || !playing || previewing
   $('memory-win').hidden = !memoryCleared
+  const hearts = $('memory-hearts')
+  const showHearts = (memoryPlaying || memoryResult) && round.memoryLives !== undefined
+  hearts.hidden = !showHearts
+  if (showHearts) {
+    hearts.setAttribute('aria-label', `${round.memoryLives} of 3 lives remaining`)
+    for (const [index, heart] of Array.from(hearts.children).entries()) {
+      const empty = index >= round.memoryLives
+      heart.textContent = empty ? '♡' : '♥'
+      heart.classList.toggle('empty', empty)
+    }
+  }
   $('round-score').hidden = memoryCleared || (!playing && !soloResults)
   $('target').hidden = memoryCleared || (!playing && !soloResults)
   $('targets').hidden = !playing || (round.game === 'memory' && !(view?.demo && previewing))
@@ -315,6 +331,8 @@ function render() {
     title = 'Congratulations!'
     replayLabel = round.nextMemoryLevel === 1 ? 'Play again from Level 1' : 'Continue to Level ' + round.nextMemoryLevel
     showMemoryWin(round)
+  } else if (memoryGameOver) {
+    title = 'Game Over'
   } else if (memoryContinuation) {
     title = 'Try Level ' + round.level + ' again'
     replayLabel = 'Retry Level ' + round.nextMemoryLevel
@@ -374,9 +392,9 @@ function render() {
 
   const chaseSeconds = !versus && signedIn && selected('type') === 'practice' ? [75, 60, 45][(view?.insights.level ?? 2) - 1] : 60
   setText('chase-length', chaseSeconds === 60 ? 'Unlimited throws' : `${chaseSeconds}s in Practice`)
+  $('round-player').hidden = versusRound || !round?.player
   if (versusRound) {
     setText('round-mode', 'VS · ' + gameNames[match.game])
-    setText('round-player', '')
   } else if (inRound) {
     setText('round-mode', `${gameNames[round.game]} · ${typeNames[round.type]}${round.game === 'memory' ? ' · Level ' + round.level : ''}`)
     setText('round-player', round.player)
@@ -388,7 +406,8 @@ function render() {
     else if (round.game === 'precision') setText('progress', String(Math.max(0, 6 - round.count)))
     else if (round.game === 'memory') setText('progress', String(Math.max(0, round.level + 2 - round.count)))
     else updateProgress()
-    const resultMessage = memoryContinuation ? 'Match every light in order to advance.'
+    const resultMessage = memoryGameOver ? 'Play again to start Level 1 with three hearts.'
+      : memoryContinuation ? 'Watch the same sequence again, then throw from the first light.'
       : round.guestRound && round.game === 'chase' ? 'Score entered on the leaderboard' : 'Round complete'
     setText('target', soloResults ? resultMessage : round.game === 'memory'
       ? previewing ? view.demo ? 'Memorize the colors below.' : 'Memorize the colors as they light up on the cabinet.' : 'Throw into the holes in the order you saw.'
@@ -520,6 +539,10 @@ async function control(kind, replay = false) {
         type: guest ? 'competition' : replay ? view.state.type : selected('type')
       }
       if (replay && body.game === 'memory' && view.memoryCanContinue && view.state.nextMemoryLevel) {
+        body.continueRoundId = view.state.roundId
+      }
+      if (replay === 'restart-level') {
+        body.restartLevel = true
         body.continueRoundId = view.state.roundId
       }
       if (guest) {
@@ -686,7 +709,12 @@ for (const input of document.querySelectorAll('input[type="radio"]')) input.addE
   }
   render()
 })
-for (const kind of ['start', 'reset', 'miss']) $(kind).addEventListener('click', () => control(kind))
+for (const kind of ['start', 'miss']) $(kind).addEventListener('click', () => control(kind))
+$('reset').addEventListener('click', () => {
+  const round = view?.state
+  if (round?.game === 'memory' && round.memoryLives !== undefined) control('start', 'restart-level')
+  else control('reset')
+})
 $('replay').addEventListener('click', () => control('start', true))
 $('change-game').addEventListener('click', () => {
   const clearCabinet = match && view?.versusOwned && view.state?.startId === match.commandId && view.state.phase === 'results'

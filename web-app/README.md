@@ -17,15 +17,19 @@ stay out of player histories and rankings.
 
 **60 Seconds Competition** has unlimited throws. The leaderboard uses
 each player’s best completed single-player score in that game. **Color Memory**
-starts at Level 1 and uses 3–12 flashes across 10 levels. Watch the lights,
+starts with three hearts at Level 1 and uses 3–12 flashes across 10 levels. Watch the lights,
 then throw into the holes in that order. Completing the pattern perfectly
-unlocks the next level, which flashes faster. A miss or wrong hole means
-retrying the same level. The physical Start button uses the selected cabinet
+unlocks the next level, which flashes faster. A miss or wrong hole ends the
+attempt immediately and costs a heart. **Retry Level** replays the same
+pattern. **Reset Level** replays it during play and keeps your hearts.
+At zero hearts, **Play again** starts a new run with three hearts.
+The physical Start button uses the selected cabinet
 game and records the round as a cabinet guest. For Memory started on the
 cabinet, hold Start at the results screen to continue.
 
 Background music loops after a player starts interacting with the game.
 Use the speaker icon to mute game audio and **Volume** to adjust the music and effects separately.
+Wrong holes use a dedicated sound. Misses still use the existing miss sounds.
 
 Anyone who has joined the game can tap **Mark last hit as miss** beside
 the game controls after a scored hit.

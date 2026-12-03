@@ -112,6 +112,7 @@ declare
   state jsonb;
   phase text;
   kind text := p_command->>'kind';
+  restart_level boolean := coalesce(p_command->>'restartLevel' = 'true', false);
 begin
   select * into device from public.ishoot_board where id = 1 for update;
   if device.seen_at is null or device.seen_at < now() - interval '17 seconds' then
@@ -123,16 +124,25 @@ begin
   state := device.board->'state';
   phase := state->>'phase';
   if kind = 'start' then
-    if phase is null or phase = 'playing' then return 'stale'; end if;
+    if phase is null or (phase = 'playing' and not restart_level) then return 'stale'; end if;
+    if restart_level and (
+      phase <> 'playing' or state->>'game' is distinct from 'memory'
+      or p_command->>'game' is distinct from 'memory'
+      or state->>'roundId' is distinct from p_command->>'roundId'
+      or state->>'level' is distinct from p_command->>'level'
+      or coalesce(state->>'memoryLives', '') not in ('1', '2', '3')
+    ) then return 'stale'; end if;
     if p_command->>'versus' = 'true' and p_command->>'game' = 'memory' then return 'stale'; end if;
     if (p_command->>'game' = 'memory' and coalesce(device.board->>'version', '') not in ('3', '4'))
        or (p_command->>'versus' = 'true' and coalesce(device.board->>'version', '') not in ('2', '3', '4')) then
       return 'upgrade';
     end if;
-    if p_command->>'roundId' is not null and
+    if not restart_level and p_command->>'roundId' is not null and
        (phase <> 'results' or state->>'roundId' is distinct from p_command->>'roundId') then
       return 'stale';
     end if;
+    if p_command->>'roundId' is not null and device.board->>'memoryOwner' is not null
+       and device.board->>'memoryOwner' is distinct from p_command->>'ownerKey' then return 'stale'; end if;
     if p_command->>'ownerKey' is not null then
       insert into public.ishoot_start_tickets (id, owner_key, player, game, versus, guest_rank_key)
         values (p_command->>'id', p_command->>'ownerKey', p_command->>'player', p_command->>'game',

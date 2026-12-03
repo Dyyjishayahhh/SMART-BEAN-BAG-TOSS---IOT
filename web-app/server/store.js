@@ -62,6 +62,7 @@ export function createMemoryStore() {
           || command.versus && ![2, 3, 4].includes(board.version))) return 'upgrade'
       if (command.kind === 'correct' && board.version !== 4) return 'upgrade'
       if (!commandFits(command, board.state)) return 'stale'
+      if (command.kind === 'start' && command.roundId && board.memoryOwner && board.memoryOwner !== command.ownerKey) return 'stale'
       if (['miss', 'reset'].includes(command.kind) && board.versusOwner && board.versusOwner !== command.visitorKey) return 'owned'
       pending = command
       if (command.kind === 'start' && command.ownerKey) tickets.set(command.id, { ...command, roundId: '' })
@@ -125,6 +126,8 @@ export function createMemoryStore() {
 
 function commandFits(command, state) {
   if (!state) return false
+  if (command.kind === 'start' && command.restartLevel) return state.phase === 'playing' && state.game === 'memory'
+    && command.game === 'memory' && command.roundId === state.roundId && command.level === state.level && state.memoryLives > 0
   if (command.kind === 'start') return state.phase !== 'playing'
     && (!command.roundId || (state.phase === 'results' && state.roundId === command.roundId))
   if (command.roundId !== state.roundId) return false

@@ -137,13 +137,13 @@ constexpr bool checkColorMemory() {
     const uint32_t start = firstLight + s.memoryStepMs() * s.orderLength;
     if (s.endPreview(start - 1) || !s.endPreview(start) || s.memoryLight(start) != -1) return false;
     GameState perfect = s;
-    if (s.recordThrow(-1, start) != MISSED_THROW || s.throwsUsed != 1) return false;
+    if (s.recordThrow(-1, start) != MISSED_THROW || !s.finished || s.throwsUsed != 1 || s.memoryLives != 2) return false;
     for (int step = 0; step < s.orderLength; ++step) {
       const uint32_t now = start + step * 25;
       if (perfect.recordThrow(s.order[step], now) != CORRECT_HIT) return false;
-      if (step > 0 && (s.activeZone != s.order[step] || s.recordThrow(s.activeZone, now) != CORRECT_HIT)) return false;
+      if (s.recordThrow(s.order[step], now) != IGNORED) return false;
     }
-    if (!s.finished || s.hits != level + 1 || s.memoryCleared() || s.nextMemoryLevel() != level) return false;
+    if (s.hits != 0 || s.memoryCleared() || s.nextMemoryLevel() != level) return false;
     if (!perfect.memoryCleared() || perfect.nextMemoryLevel() != (level == MEMORY_MAX_LEVEL ? 1 : level + 1)) return false;
     if (level == 1 && s.memoryFlashMs() != 900) return false;
     if (level == MEMORY_MAX_LEVEL && s.memoryFlashMs() != 405) return false;
@@ -151,6 +151,20 @@ constexpr bool checkColorMemory() {
   return true;
 }
 static_assert(checkColorMemory(), "Memory previews 3 to 12 lights, speeds up across levels and advances on perfect rounds");
+
+constexpr bool checkMemoryLives() {
+  GameState s;
+  s.start(COLOR_MEMORY, 0, 17, 4, 2);
+  const int first = s.activeZone;
+  const uint32_t ready = MEMORY_PREVIEW_LEAD_MS + s.orderLength * s.memoryStepMs();
+  if (!s.endPreview(ready) || s.recordThrow((first + 1) % 3, ready) != WRONG_HOLE
+      || !s.finished || s.memoryLives != 1 || s.nextMemoryLevel() != 4) return false;
+  s.start(COLOR_MEMORY, 0, s.memorySeed, s.nextMemoryLevel(), s.memoryLives);
+  if (s.activeZone != first || !s.endPreview(ready) || s.throwsUsed || s.memoryLives != 1) return false;
+  if (s.recordThrow(first, ready) != CORRECT_HIT || !s.markHitAsMiss(first)) return false;
+  return s.finished && s.throwsUsed == 1 && s.score == 0 && s.memoryLives == 0 && s.nextMemoryLevel() == 1;
+}
+static_assert(checkMemoryLives(), "Memory mistakes stop the attempt immediately, retries keep lives, and zero lives ends the run");
 
 constexpr bool checkCountdownSounds() {
   CountdownSound cue;

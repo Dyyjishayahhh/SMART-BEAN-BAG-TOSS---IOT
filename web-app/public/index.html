@@ -96,7 +96,7 @@
           </fieldset>
           <div class="memory-settings" id="memory-settings" hidden>
             <strong>Level 1 of 10</strong>
-            <p id="memory-help">Watch the lights, then throw in the same order. Clear the pattern to move on to longer sequences with faster flashes.</p>
+            <p id="memory-help">Watch the lights, then throw in the same order. A miss or wrong hole costs a heart. Clear the pattern to advance.</p>
           </div>
           <div id="guest-settings" class="name-settings" hidden>
             <label for="guest-nickname">Guest name</label>
@@ -118,7 +118,13 @@
         </div>
 
         <div id="round" class="round" hidden>
-          <div class="round-meta"><span id="round-mode"></span><span id="round-player"></span></div>
+          <div class="round-meta">
+            <strong id="round-player" class="round-player" hidden></strong>
+            <span id="round-mode" class="round-mode"></span>
+          </div>
+          <div id="memory-hearts" class="memory-hearts" role="img" aria-label="3 of 3 lives remaining" hidden>
+            <span aria-hidden="true">♥</span><span aria-hidden="true">♥</span><span aria-hidden="true">♥</span>
+          </div>
           <p id="versus-status" class="versus-status" role="status" hidden></p>
           <section id="versus-scoreboard" class="versus-scoreboard" aria-label="VS score" hidden>
             <div id="match-card-1">

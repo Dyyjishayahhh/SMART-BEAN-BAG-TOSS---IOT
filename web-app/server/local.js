@@ -27,6 +27,7 @@ const types = {
   '/sounds/miss-2.mp3': ['sounds/miss-2.mp3', 'audio/mpeg'],
   '/sounds/miss-3.mp3': ['sounds/miss-3.mp3', 'audio/mpeg'],
   '/sounds/miss-4.mp3': ['sounds/miss-4.mp3', 'audio/mpeg'],
+  '/sounds/wrong-hole.mp3': ['sounds/wrong-hole.mp3', 'audio/mpeg'],
   '/cabinet.png': ['cabinet.png', 'image/png']
 }
 const server = createServer(async (req, res) => {

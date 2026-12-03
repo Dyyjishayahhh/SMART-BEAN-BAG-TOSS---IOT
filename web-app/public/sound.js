@@ -1,5 +1,6 @@
 const hitSounds = ['/sounds/hit-1.mp3', '/sounds/hit-2.mp3', '/sounds/hit-3.mp3']
 const missSounds = ['/sounds/miss.mp3', '/sounds/miss-2.mp3', '/sounds/miss-3.mp3', '/sounds/miss-4.mp3']
+const wrongHoleSound = '/sounds/wrong-hole.mp3'
 const volumeKey = 'ishoot-volume'
 const percent = (value, fallback) => Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : fallback
 
@@ -60,7 +61,7 @@ export function createGameAudio(music, toggle) {
           connectVolume('music', context.createMediaElementSource(music))
           music.volume = 1
         } catch {}
-        clips = Promise.all([...hitSounds, ...missSounds].map(async file => {
+        clips = Promise.all([...hitSounds, ...missSounds, wrongHoleSound].map(async file => {
           try {
             const response = await fetch(file + '?v=2')
             if (response.ok) return [file, await context.decodeAudioData(await response.arrayBuffer())]
@@ -97,7 +98,7 @@ export function createGameAudio(music, toggle) {
     const misses = missSounds.map(file => bank.get(file)).filter(Boolean)
     for (const [index, outcome] of outcomes.entries()) {
       const group = outcome === 'hit' ? hits : misses
-      const clip = group[Math.floor(Math.random() * group.length)]
+      const clip = outcome === 'wrong' ? bank.get(wrongHoleSound) : group[Math.floor(Math.random() * group.length)]
       if (!clip) continue
 
       const voice = context.createBufferSource()
