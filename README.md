@@ -38,6 +38,12 @@ The build uses one shared cabinet, 3.3 V logic, and a 2.4 GHz Wi-Fi network for 
 4. **Refresh the dashboard.** Supabase Realtime sends a notification when state or commands change. The browser and cabinet fetch the data through their API routes. Periodic requests keep synchronization available when a live notification is missed.
 5. **Apply the decision.** The API computes the three Intelligent System outputs. Starting a signed-in Practice round sends the calculated difficulty level to the cabinet. Coaching and Board Check appear on the dashboard.
 
+### Level 1 Data Flow Diagram
+
+![Level 1 data flow diagram showing how the ESP32, game API, and dashboard exchange gameplay data and commands](docs/data-flow-diagram.png)
+
+D1 holds the latest board state and pending command or receipt. D2 groups the saved round and leaderboard records. The API reads each signed-in player’s eligible rounds to calculate Practice Difficulty and coaching. Board Check uses the latest sensor readings. Web actions pass through the API before the ESP32 applies them.
+
 ## 3 Hardware Setup
 
 ### Parts and pin assignments
@@ -128,7 +134,7 @@ The dashboard shows the board connection, active game, score, time or throws rem
 
 ![Connected Color Memory results and retry control](docs/dashboard-memory-results.png)
 
-Live web app [I-Shoot Mo](https://i-shoot-mo.vercel.app/).
+Live demo test link [Open the I-Shoot Mo web app](https://i-shoot-mo.vercel.app/).
 
 ## 6 Testing Results
 
@@ -191,6 +197,8 @@ A joined guest or signed-in player can mark the last scored hit as a miss. The s
 The project repository contains the firmware, web app, SQL scripts, wiring diagrams, and test code. Start with the [web app guide](web-app/README.md) for hosted configuration, the [hardware diagnostics](tests/hardware/README.md) for component checks, and the [assembly guide](creation/I-Shoot-Mo_ESP32_Complete-Build-Guide.pdf) for cabinet construction.
 
 [I-Shoot Mo GitHub repository](https://github.com/Dyyjishayahhh/SMART-BEAN-BAG-TOSS---IOT)
+
+[Recorded live demo walkthrough](https://drive.google.com/drive/folders/1e3D-3N7VRIBoV8VwBt6VvN5qTzathFhG?usp=sharing). Google Drive may require access.
 
 ### Project references
 
